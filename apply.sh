@@ -1,0 +1,121 @@
+#!/system/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Applies the choices saved by the app. service.sh runs this once at boot, then
+# inotifyd runs it (EVENT DIRECTORY FILE) when the app writes a file.
+MODDIR=${0%/*}
+# Mounts belong in init's mount namespace, also when run from a root shell.
+if [ "$(readlink /proc/self/ns/mnt)" != "$(readlink /proc/1/ns/mnt)" ]; then
+    exec nsenter -t 1 -m -- /system/bin/sh "$0" "$@"
+fi
+. "$MODDIR/common.sh"
+ROUTER=btmic-router
+
+# A filled status file is our own write; an empty one is the app asking for it.
+[ "$3" = status ] && [ -s "$APP_DATA/status" ] && exit 0
+[ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] || exit 0
+
+choice() {
+    value=$(sed -n "s/^$1=//p" "$APP_DATA/config" 2>/dev/null)
+    echo "${value:-$2}"
+}
+
+# Only the app creates this file, which keeps its owner and label correct.
+show_status() {
+    if [ -e "$APP_DATA/status" ]; then
+        printf '%s' "$1" > "$APP_DATA/status"
+    fi
+}
+
+audio_busy() {
+    ! /system/bin/dumpsys -t 5 media.audio_policy 2>/dev/null |
+        grep -q 'Phone state: AUDIO_MODE_NORMAL' ||
+        grep -q '^state: RUNNING' /proc/asound/card*/pcm*/sub*/status 2>/dev/null
+}
+
+restart_hal() {
+    /system/bin/setprop ctl.restart "$HAL_SERVICE"
+    sleep 4
+    first=$(pidof android.hardware.audio.service)
+    sleep 4
+    [ -n "$first" ] && [ "$first" = "$(pidof android.hardware.audio.service)" ] &&
+        /system/bin/service check media.audio_flinger | grep -q ': found'
+}
+
+# Done once per boot, after boot completed, so that a problem cannot affect
+# booting. If the patched HAL does not stay up, the stock one comes back.
+enable_hal() {
+    [ -f "$MODDIR/hal.so" ] || return 1
+    same_file "$MODDIR/hal.so" "$HAL" && return 0
+    [ "$(file_hash "$HAL")" = "$STOCK_HAL_SHA256" ] || return 1
+    [ "$(file_hash "$MODDIR/hal.so")" = "$PATCHED_HAL_SHA256" ] || return 1
+    while audio_busy; do
+        show_status "Waiting for calls and audio to stop."
+        sleep 3
+    done
+    mount -o bind "$MODDIR/hal.so" "$HAL" || return 1
+    restart_hal && return 0
+    log_error "The patched HAL did not start; restoring the stock one."
+    umount "$HAL"
+    mv "$MODDIR/hal.so" "$MODDIR/hal.so.failed"
+    restart_hal
+    return 1
+}
+
+# Writes in place: the HAL ignores files that are moved into the directory.
+set_params() {
+    stock=$STOCK_PARAMS/$1_AudioParam.xml
+    custom=$CUSTOM_PARAMS/$1_AudioParam.xml
+    if [ "$2" = 0 ]; then
+        [ -e "$custom" ] || return 0
+        cat "$stock" > "$custom"
+        sleep 1
+        rm "$custom"
+        return 0
+    fi
+    new=$MODDIR/$1.new
+    awk -v gain="$2" -f "$MODDIR/gain.awk" "$stock" "$stock" > "$new" || return 1
+    if ! cmp -s "$new" "$custom"; then
+        if [ ! -e "$custom" ]; then
+            # Correct owner and label first, so that the HAL can read it.
+            empty=${CUSTOM_PARAMS%/*}/.btmic
+            : > "$empty"
+            chown audioserver:audio "$empty"
+            chmod 660 "$empty"
+            chcon u:object_r:mtk_audiohal_data_file:s0 "$empty"
+            mv "$empty" "$custom"
+        fi
+        cat "$new" > "$custom"
+    fi
+    rm "$new"
+}
+
+# Replaces the calling (sub)shell.
+exec_router() {
+    export CLASSPATH="$MODDIR/btmic.apk"
+    exec /system/bin/app_process /system/bin --nice-name="$1" \
+        "$APP_ID.Router" "$2" "$MODDIR/mixer_ctl" </dev/null >/dev/null 2>&1
+}
+
+gain=$(choice gain 0)
+case "$gain" in
+    [0-9]|1[0-5]) ;;
+    *) gain=0 ;;
+esac
+mic=$(choice mic earbuds)
+problem=
+
+set_params VoIPv2 "$gain" && set_params Speech "$gain" ||
+    problem="The gain could not be applied."
+enable_hal || problem="${problem:+$problem }SIM calls always use the earbud mic with this audio HAL."
+
+if [ "$mic" = phone ]; then
+    /system/bin/setprop "$PHONE_MIC_PROP" 1
+    pgrep -xf "$ROUTER" >/dev/null || (exec_router "$ROUTER" run) &
+else
+    /system/bin/setprop "$PHONE_MIC_PROP" 0
+    if pkill -xf "$ROUTER"; then
+        (exec_router btmic-reset reset)
+    fi
+fi
+
+show_status "Module active.${problem:+ $problem}"
