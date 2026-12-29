@@ -125,7 +125,7 @@ def build_native(destination: Path) -> list[Path]:
     for name, target in (("mixer_ctl", "aarch64-linux-android"),
                          ("call_mirror", "armv7a-linux-androideabi")):
         tools.append(destination / name)
-        run(clang, f"--target={target}{MIN_SDK}", "-O2", "-s", "-Wall", "-Wextra", "-Werror",
+        run(clang, f"--target={target}{MIN_SDK}", "-O3", "-ffast-math", "-s", "-Wall", "-Wextra", "-Werror",
             "-o", tools[-1], ROOT / f"native/{name}.c", "-lm", "-llog", "-ldl")
     return tools
 

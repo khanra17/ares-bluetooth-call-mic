@@ -245,6 +245,21 @@ struct stream {
     int16_t history[TAPS + FRAME * 3];
 };
 
+// Turns the newest frame in the history into FRAME samples.
+static void reduce_rate(const struct stream *stream, int16_t *sound) {
+    for (unsigned i = 0; i < FRAME; i++) {
+        // The filter is symmetric, so it can run from the oldest sample to the newest.
+        const int16_t *oldest = stream->history + 1 + i * stream->step;
+        float value = 0;
+        if (stream->step == 1) {
+            sound[i] = oldest[TAPS - 1];
+            continue;
+        }
+        for (int tap = 0; tap < TAPS; tap++) value += stream->filter[tap] * oldest[tap];
+        sound[i] = value > 32767 ? 32767 : value < -32768 ? -32768 : (int16_t)lrintf(value);
+    }
+}
+
 static bool copy_frame(struct stream *stream) {
     int16_t sound[FRAME];
     uint8_t packet[PACKET] = {1, (const uint8_t[]){0x08, 0x38, 0xc8, 0xf8}[stream->number & 3]};
@@ -257,16 +272,7 @@ static bool copy_frame(struct stream *stream) {
         note(ANDROID_LOG_ERROR, "reading call sound: %s", strerror(errno));
         return false;
     }
-    for (unsigned i = 0; i < FRAME; i++) {
-        const int16_t *newest = stream->history + TAPS + i * stream->step;
-        float value = 0;
-        if (stream->step == 1) {
-            sound[i] = *newest;
-            continue;
-        }
-        for (int tap = 0; tap < TAPS; tap++) value += stream->filter[tap] * newest[-tap];
-        sound[i] = value > 32767 ? 32767 : value < -32768 ? -32768 : (int16_t)lrintf(value);
-    }
+    reduce_rate(stream, sound);
     // The two clocks differ slightly. Skip a frame before the delay grows.
     if (ioctl(stream->output, SNDRV_PCM_IOCTL_DELAY, &queued) == 0 &&
         queued > MAX_PACKETS * PACKET / 4)
@@ -321,8 +327,8 @@ int main(void) {
     sched_setscheduler(0, SCHED_FIFO, &(struct sched_param){.sched_priority = 1});
     struct watch watch = {0};
     open_watch(&watch);
-    while (!stopped) {
-        unsigned rate = watch_rate(&watch, now_ms() < watch.settled ? 20 : FALLBACK_MS);
+    for (int timeout = 0; !stopped; timeout = now_ms() < watch.settled ? 20 : FALLBACK_MS) {
+        unsigned rate = watch_rate(&watch, timeout);
         if (rate) {
             mirror(&watch, rate);
             nap(100);  // before another try, if it failed

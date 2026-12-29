@@ -85,6 +85,8 @@ a SIM call audio path opened without dialing:
 | SIM: 1 kHz tone from the modem to the earbuds' driver | clean, no gaps in 4 s |
 | Real SIM calls (2) and WhatsApp call (1) with the phone mic | work |
 | Tile during a simulated SIM or VoIP call, both directions, also with quick taps | the mic follows in 1-2 s |
+| Killing the router, `call_mirror` or `inotifyd`, also during a simulated SIM call | back within about 2 s |
+| Killing Android's audio server and the audio HAL | the phone mic works again in both call types |
 
 ## Build
 

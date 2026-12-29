@@ -16,8 +16,11 @@ SIM_CALL=/proc/asound/card0/pcm24c/sub0/hw_params
 [ "$3" = status ] && [ -s "$APP_DATA/status" ] && exit 0
 [ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] || exit 0
 
+saved_choices() { cat "$APP_DATA/config" 2>/dev/null; }
+
+# choice NAME DEFAULT
 choice() {
-    value=$(sed -n "s/^$1=//p" "$APP_DATA/config" 2>/dev/null)
+    value=$(echo "$choices" | sed -n "s/^$1=//p")
     echo "${value:-$2}"
 }
 
@@ -121,6 +124,10 @@ keep_router() {
 
 sim_call() { grep -q '^rate:' "$SIM_CALL"; }
 
+problem=
+enable_hal || problem="SIM calls always use the earbud mic with this audio HAL."
+
+choices=$(saved_choices)
 gain=$(choice gain 0)
 case "$gain" in
     [0-9]|1[0-5]) ;;
@@ -128,9 +135,6 @@ case "$gain" in
 esac
 mic=$(choice mic earbuds)
 previous=$(/system/bin/getprop "$PHONE_MIC_PROP")
-problem=
-
-enable_hal || problem="SIM calls always use the earbud mic with this audio HAL."
 
 # inotifyd waits for this script, so quick changes are applied one by one.
 if [ "$mic" = phone ]; then
@@ -150,5 +154,8 @@ fi
 
 # After the mic, which should change quickly during a call.
 set_gain "$gain" || problem="${problem:+$problem }The gain could not be applied."
+
+# After boot nothing watches the file yet while this runs.
+[ "$(saved_choices)" = "$choices" ] || exec /system/bin/sh "$0"
 
 show_status "Module active, using the $mic mic.${problem:+ $problem}"
