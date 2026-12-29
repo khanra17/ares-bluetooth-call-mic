@@ -12,9 +12,11 @@ for type in VoIPv2 Speech; do
         abort "Unsupported audio parameters. No changes were made."
 done
 
-cp "$HAL" "$MODPATH/hal.so"
+# Copies the stock HAL, even while a version of this module covers it.
+unshare -m /system/bin/sh -c '
+    while umount -l "$1" 2>/dev/null; do :; done
+    cat "$1" > "$2"' sh "$HAL" "$MODPATH/hal.so"
 case "$(file_hash "$MODPATH/hal.so")" in
-    "$PATCHED_HAL_SHA256") ;;  # The previous version of this module is active.
     "$STOCK_HAL_SHA256")
         ui_print "- Patching the audio HAL copy"
         patch_hal "$MODPATH/hal.so" || abort "The HAL patch failed its integrity check."
@@ -26,10 +28,14 @@ case "$(file_hash "$MODPATH/hal.so")" in
 esac
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644
-for file in service.sh apply.sh uninstall.sh mixer_ctl; do
+for file in service.sh apply.sh uninstall.sh mixer_ctl call_mirror; do
     set_perm "$MODPATH/$file" 0 0 0755
 done
 [ ! -f "$MODPATH/hal.so" ] || set_perm "$MODPATH/hal.so" 0 0 0644 u:object_r:vendor_file:s0
+
+# Keeps the current choices during an update; see apply.sh.
+cp "$APP_DATA/config" "$MODPATH/config" 2>/dev/null ||
+    cp "/data/adb/modules/${MODPATH##*/}/config" "$MODPATH/config" 2>/dev/null
 
 ui_print "- Installing the BT Call Mic app"
 pm install -r "$MODPATH/btmic.apk" >/dev/null 2>&1 ||

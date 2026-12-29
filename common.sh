@@ -6,8 +6,8 @@ APP_DATA=/data/user/0/$APP_ID
 HAL=/vendor/lib/hw/audio.primary.mt6893.so
 HAL_SERVICE=vendor.audio-hal
 STOCK_HAL_SHA256=09d98780f2456f61c44eaea32d9823a6cc4c12f673388d4f80a8ff26ab7b2f4c
-PATCHED_HAL_SHA256=12ee75c40b54461905cd11ebdf0db7bc7d3ba0b0eb024a4d3f869af4ee26cb87
-# The patched HAL reads this whenever it picks the mic of a SIM call.
+PATCHED_HAL_SHA256=816431f0e8fea1a927a12fd07ef8da047f8807aee285f89da9852b7d90e98498
+# The patched HAL reads this whenever a SIM call starts or changes its device.
 PHONE_MIC_PROP=vendor.audiohal.bt_phone_mic
 # The HAL prefers files in CUSTOM_PARAMS and reloads one when it is written.
 STOCK_PARAMS=/vendor/etc/audio_param
@@ -39,15 +39,18 @@ patch_bytes() {
         dd of="$1" bs=1 seek="$2" conv=notrunc 2>/dev/null
 }
 
-# For SIM calls the stock HAL ignores Android's mic choice: Bluetooth output
-# always means Bluetooth mic. In getInputDeviceForPhoneCall(), this sends the
-# Bluetooth case to code that returns the phone mic if PHONE_MIC_PROP is 1. The
-# code and the property name replace two log messages. See README.md.
+# In a Bluetooth SIM call the modem exchanges sound with the earbuds directly and
+# ignores the phone's mics. While PHONE_MIC_PROP is 1, the patched open() and
+# routing() of AudioALSASpeechPhoneCallController use the phone mic and the
+# unused headphone output instead, from which call_mirror feeds the earbuds.
+# The machine code comes from native/hal_hook.S.
 patch_hal() {
-    patch_bytes "$1" 1505712 530000ea &&
-        patch_bytes "$1" 1505992 1500000a &&
-        patch_bytes "$1" 1506020 f2ffff0a &&
-        patch_bytes "$1" 1506052 24008fe2242504eb000050e32241a0e31241a013e5ffffea &&
-        patch_bytes "$1" 1506096 76656e646f722e617564696f68616c2e62745f70686f6e655f6d696300000000 &&
+    patch_bytes "$1" 2102088 1eff2fe110402de9100000eb000054e30820a01360309f151040bde8f04f2de9\
+b3befdea10402de90c002de90120a0e1060000eb0c00bde8000054e30810a013\
+34209f151040bde8f04f2de93cc8fdea0040a0e3100052e32000521340005213\
+1eff2f110f502de910008fe20010a0e3ccd801eb0040a0e10f90bde804000080\
+76656e646f722e617564696f68616c2e62745f70686f6e655f6d6963000000a0 &&
+        patch_bytes "$1" 1510968 434102ea &&
+        patch_bytes "$1" 1520776 b73702ea &&
         [ "$(file_hash "$1")" = "$PATCHED_HAL_SHA256" ]
 }

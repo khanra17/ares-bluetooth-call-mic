@@ -8,6 +8,7 @@ import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.service.quicksettings.TileService;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
@@ -29,6 +30,7 @@ public final class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private LinearLayout page;
     private TextView status;
+    private long statusDeadline;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -50,6 +52,7 @@ public final class MainActivity extends Activity {
         gainSlider(config);
         status = text("", 14, 0.7f);
         status.setPadding(0, dp(24), 0, 0);
+        askForStatus();
         refreshStatus.run();
     }
 
@@ -61,7 +64,9 @@ public final class MainActivity extends Activity {
 
     private void micChoice(Config config) {
         text("Mic for Bluetooth calls", 18, 1f).setPadding(0, dp(18), 0, 0);
-        text("The call always plays in the earbuds", 14, 0.7f);
+        text("The call plays in the earbuds with both. Keep Bluetooth selected in the call "
+                + "screen; selecting Phone there moves the sound to the phone. To change the mic "
+                + "during a SIM call, select Phone and then Bluetooth there afterwards.", 14, 0.7f);
         RadioGroup group = new RadioGroup(this);
         group.addView(option(EARBUDS, "Earbuds"));
         group.addView(option(PHONE, "Phone (bottom mic)"));
@@ -86,7 +91,8 @@ public final class MainActivity extends Activity {
     private void gainSlider(Config config) {
         TextView title = text(gainTitle(config.gain()), 18, 1f);
         title.setPadding(0, dp(24), 0, 0);
-        text("Makes your voice louder for the other person. Applies from the next call.",
+        text("Makes the earbud mic louder for the other person. The phone mic keeps its normal "
+                + "level. Applies from the next call.",
                 14, 0.7f);
         SeekBar slider = new SeekBar(this);
         slider.setMax(Config.MAX_GAIN);
@@ -133,22 +139,32 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** The module fills the empty file, so an old message cannot pass as current. */
+    private void askForStatus() {
+        try {
+            Files.write(Config.statusFile(getDataDir()).toPath(), new byte[0]);
+        } catch (IOException e) {
+            // The page then says that the module does not answer.
+        }
+        statusDeadline = SystemClock.elapsedRealtime() + 3000;
+    }
+
     private final Runnable refreshStatus = new Runnable() {
         @Override
         public void run() {
             File file = Config.statusFile(getDataDir());
             String text = "";
             try {
-                if (!file.exists()) {
-                    file.createNewFile();
-                }
                 text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
             } catch (IOException e) {
                 // Shown as a missing module below.
             }
-            status.setText(text.isEmpty()
-                    ? "Waiting for the module. Flash it in KernelSU and reboot."
-                    : text + "\n" + earbuds());
+            if (!text.isEmpty()) {
+                status.setText(text + "\n" + earbuds());
+            } else if (SystemClock.elapsedRealtime() > statusDeadline) {
+                status.setText("The module does not answer, so nothing here has any effect. "
+                        + "Flash it in KernelSU and reboot.");
+            }
             handler.postDelayed(this, 1000);
         }
     };

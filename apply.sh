@@ -1,7 +1,8 @@
 #!/system/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Applies the choices saved by the app. service.sh runs this once at boot, then
-# inotifyd runs it (EVENT DIRECTORY FILE) when the app writes a file.
+# Applies the choices saved by the app. service.sh runs this at boot and after
+# the first unlock, then inotifyd runs it (EVENT DIRECTORY FILE) when the app
+# writes a file.
 MODDIR=${0%/*}
 # Mounts belong in init's mount namespace, also when run from a root shell.
 if [ "$(readlink /proc/self/ns/mnt)" != "$(readlink /proc/1/ns/mnt)" ]; then
@@ -9,13 +10,20 @@ if [ "$(readlink /proc/self/ns/mnt)" != "$(readlink /proc/1/ns/mnt)" ]; then
 fi
 . "$MODDIR/common.sh"
 ROUTER=btmic-router
+SIM_CALL=/proc/asound/card0/pcm24c/sub0/hw_params  # "closed" without a call
 
 # A filled status file is our own write; an empty one is the app asking for it.
 [ "$3" = status ] && [ -s "$APP_DATA/status" ] && exit 0
 [ ! -e "$MODDIR/disable" ] && [ ! -e "$MODDIR/remove" ] || exit 0
 
+# The app's files are locked until the first unlock after a boot, so its last
+# choices are kept here as well.
+if [ -d "$APP_DATA" ]; then
+    cp "$APP_DATA/config" "$MODDIR/config" 2>/dev/null || rm -f "$MODDIR/config"
+fi
+
 choice() {
-    value=$(sed -n "s/^$1=//p" "$APP_DATA/config" 2>/dev/null)
+    value=$(sed -n "s/^$1=//p" "$MODDIR/config" 2>/dev/null)
     echo "${value:-$2}"
 }
 
@@ -26,10 +34,12 @@ show_status() {
     fi
 }
 
+# Never read the "status" files next to hw_params: during a SIM call that makes
+# this kernel access memory outside a table, which freezes the phone.
 audio_busy() {
     ! /system/bin/dumpsys -t 5 media.audio_policy 2>/dev/null |
         grep -q 'Phone state: AUDIO_MODE_NORMAL' ||
-        grep -q '^state: RUNNING' /proc/asound/card*/pcm*/sub*/status 2>/dev/null
+        grep -q '^rate:' /proc/asound/card*/pcm*/sub*/hw_params 2>/dev/null
 }
 
 restart_hal() {
@@ -93,7 +103,7 @@ set_params() {
 exec_router() {
     export CLASSPATH="$MODDIR/btmic.apk"
     exec /system/bin/app_process /system/bin --nice-name="$1" \
-        "$APP_ID.Router" "$2" "$MODDIR/mixer_ctl" </dev/null >/dev/null 2>&1
+        "$APP_ID.Router" "$2" "$MODDIR" </dev/null >/dev/null 2>&1
 }
 
 gain=$(choice gain 0)
@@ -113,9 +123,16 @@ if [ "$mic" = phone ]; then
     pgrep -xf "$ROUTER" >/dev/null || (exec_router "$ROUTER" run) &
 else
     /system/bin/setprop "$PHONE_MIC_PROP" 0
-    if pkill -xf "$ROUTER"; then
-        (exec_router btmic-reset reset)
+    if pgrep -xf "$ROUTER" >/dev/null; then
+        (
+            # A running SIM call still needs the router for its sound until it
+            # changes its device or ends.
+            while grep -q '^rate:' "$SIM_CALL"; do sleep 1; done
+            [ "$(/system/bin/getprop "$PHONE_MIC_PROP")" = 0 ] || exit
+            pkill -xf "$ROUTER"
+            exec_router btmic-reset reset
+        ) &
     fi
 fi
 
-show_status "Module active.${problem:+ $problem}"
+show_status "Module active, using the $mic mic.${problem:+ $problem}"

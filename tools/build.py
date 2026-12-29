@@ -28,7 +28,8 @@ PAYLOAD = (
     "module.prop", "customize.sh", "common.sh", "gain.awk", "service.sh",
     "apply.sh", "uninstall.sh", "skip_mount", "LICENSE", "README.md",
 )
-EXECUTABLES = {"customize.sh", "service.sh", "apply.sh", "uninstall.sh", "mixer_ctl"}
+EXECUTABLES = {"customize.sh", "service.sh", "apply.sh", "uninstall.sh", "mixer_ctl",
+               "call_mirror"}
 
 
 def properties() -> dict[str, str]:
@@ -113,17 +114,21 @@ def build_apk(destination: Path) -> Path:
     return apk
 
 
-def build_mixer_ctl(destination: Path) -> Path:
+def build_native(destination: Path) -> list[Path]:
     prebuilt = newest(sdk_root() / "ndk") / "toolchains/llvm/prebuilt"
     clang = next(prebuilt.glob("*/bin/clang.exe" if os.name == "nt" else "*/bin/clang"))
     destination.mkdir(parents=True, exist_ok=True)
-    tool = destination / "mixer_ctl"
-    run(clang, f"--target=aarch64-linux-android{MIN_SDK}", "-Os", "-s", "-Wall", "-Werror",
-        "-o", tool, ROOT / "native/mixer_ctl.c")
-    return tool
+    tools = []
+    # call_mirror loads a vendor library that exists only for 32-bit ARM.
+    for name, target in (("mixer_ctl", "aarch64-linux-android"),
+                         ("call_mirror", "armv7a-linux-androideabi")):
+        tools.append(destination / name)
+        run(clang, f"--target={target}{MIN_SDK}", "-O2", "-s", "-Wall", "-Wextra", "-Werror",
+            "-o", tools[-1], ROOT / f"native/{name}.c", "-lm", "-llog", "-ldl")
+    return tools
 
 
-def build(destination: Path, apk: Path, mixer_ctl: Path) -> Path:
+def build(destination: Path, apk: Path, native: list[Path]) -> Path:
     props = properties()
     destination.mkdir(parents=True, exist_ok=True)
     archive = destination / f"ares-bt-mic-control-{props['version']}.zip"
@@ -133,7 +138,8 @@ def build(destination: Path, apk: Path, mixer_ctl: Path) -> Path:
             data = (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
             add(bundle, name, data)
         add(bundle, APK, apk.read_bytes())
-        add(bundle, "mixer_ctl", mixer_ctl.read_bytes())
+        for tool in native:
+            add(bundle, tool.name, tool.read_bytes())
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     archive.with_suffix(".zip.sha256").write_text(
         f"{digest}  {archive.name}\n", encoding="ascii", newline="\n"
@@ -155,7 +161,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
     args = parser.parse_args()
     destination = args.out.resolve()
-    result = build(destination, build_apk(destination), build_mixer_ctl(destination))
+    result = build(destination, build_apk(destination), build_native(destination))
     print(result)
     print(result.with_suffix(".zip.sha256").read_text(encoding="ascii").strip())
 

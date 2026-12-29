@@ -14,10 +14,11 @@ import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 
 /**
- * Gives internet calls the phone's mic while their sound plays in Bluetooth
- * earbuds. Run as root by apply.sh, only while the phone mic is selected. It
- * sleeps until Android reports a change and never records audio. SIM calls do
- * not use this: the patched HAL handles those.
+ * Gives calls the phone's mic while their sound plays in Bluetooth earbuds. Run
+ * as root by apply.sh, only while the phone mic is selected. It sleeps until
+ * Android reports a change and never records audio. For internet calls it
+ * chooses the mic. For SIM calls the patched HAL does that, and this runs
+ * call_mirror, which brings their sound to the earbuds.
  */
 public final class Router {
     private static final String TAG = "btmic";
@@ -29,11 +30,12 @@ public final class Router {
     private static final String DSP_CAPTURE = "dsp_captureul1_default_en";
 
     private final AudioManager audio;
-    private final String mixerCtl;
+    private final String moduleDir;
+    private Process mirror;
     private Boolean dspCapture;
     private Boolean preferred;
 
-    /** Arguments: run|reset, path of mixer_ctl. */
+    /** Arguments: run|reset, folder of the module. */
     public static void main(String[] args) throws Exception {
         Looper.prepareMainLooper();
         Class<?> thread = Class.forName("android.app.ActivityThread");
@@ -49,9 +51,9 @@ public final class Router {
         Looper.loop();
     }
 
-    private Router(Context context, String mixerCtl) throws ReflectiveOperationException {
+    private Router(Context context, String moduleDir) throws ReflectiveOperationException {
         audio = AudioManager.class.getConstructor(Context.class).newInstance(context);
-        this.mixerCtl = mixerCtl;
+        this.moduleDir = moduleDir;
     }
 
     private void start() {
@@ -68,6 +70,7 @@ public final class Router {
             }
         }, handler);
         audio.addOnCommunicationDeviceChangedListener(handler::post, device -> update());
+        audio.addOnModeChangedListener(handler::post, mode -> update());
         update();
     }
 
@@ -77,7 +80,25 @@ public final class Router {
         setDspCapture(!earbudsConnected());
         // Calls on a wired headset, the earpiece or the speaker keep their mic.
         AudioDeviceInfo device = audio.getCommunicationDevice();
-        preferPhoneMic(device != null && device.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        boolean earbuds = device != null
+                && device.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO;
+        preferPhoneMic(earbuds);
+        mirrorSimCall(earbuds && audio.getMode() == AudioManager.MODE_IN_CALL);
+    }
+
+    private void mirrorSimCall(boolean wanted) {
+        if (wanted == (mirror != null && mirror.isAlive())) {
+            return;
+        }
+        if (!wanted) {
+            mirror.destroy();
+            return;
+        }
+        try {
+            mirror = new ProcessBuilder(moduleDir + "/call_mirror").start();
+        } catch (IOException e) {
+            Log.e(TAG, "could not start call_mirror", e);
+        }
     }
 
     private boolean earbudsConnected() {
@@ -94,7 +115,7 @@ public final class Router {
             return;
         }
         try {
-            int result = new ProcessBuilder(mixerCtl, DSP_CAPTURE, enabled ? "1" : "0")
+            int result = new ProcessBuilder(moduleDir + "/mixer_ctl", DSP_CAPTURE, enabled ? "1" : "0")
                     .start().waitFor();
             if (result != 0) {
                 throw new IOException("exit code " + result);

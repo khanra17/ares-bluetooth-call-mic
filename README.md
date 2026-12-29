@@ -5,8 +5,8 @@ Bluetooth calls.
 
 ## What it does
 
-- **Earbud mic gain**, 0 to +15 dB, for Bluetooth calls only. Wired, earpiece and
-  loudspeaker calls are not changed.
+- **Earbud mic gain**, 0 to +15 dB, for Bluetooth calls only. The phone mic and wired,
+  earpiece and loudspeaker calls are not changed.
 - **Phone mic with earbud sound**: hold the phone to your mouth while the call plays in
   the earbuds.
 - **Quick Settings tile** *BT call mic*: tap to switch between earbud and phone mic.
@@ -17,11 +17,15 @@ earbud mic, 0 dB.
 
 ## Good to know
 
-- Changes apply from the next call.
+- Keep **Bluetooth** selected in the call screen, also for the phone mic. Selecting *Phone*
+  there moves the call sound to the phone.
+- A change applies from the next call. For a running SIM call, select *Phone* and then
+  *Bluetooth* in the call screen after changing the mic.
 - Gain also raises background noise, and loud speech can distort at high settings. Raise
   it in small steps.
-- Android always shows the earbuds as the call device. Ask the other person, or tap each
-  mic, to check which one is used.
+- The phone mic in SIM calls needs wideband (mSBC) earbuds, which nearly all TWS earbuds
+  are. Older narrowband headsets need the earbud mic.
+- The app says so if the module does not answer.
 
 ## Install
 
@@ -36,25 +40,33 @@ modified.
 | Part | Purpose |
 | --- | --- |
 | `gain.awk` | Sets the uplink digital gain of the Bluetooth profiles in MediaTek's `VoIPv2` (call apps) and `Speech` (SIM) parameters. The copies go to `/data/vendor/audiohal/audio_param`, which the audio HAL reloads by itself. |
-| `Router.java` | For call apps: asks Android for the phone mic while a call uses the earbuds. Runs only while the phone mic is selected. It also moves call recording from the audio DSP to the CPU while earbuds are connected, because the DSP echo canceller outputs silence for this combination. |
-| `patch_hal` in `common.sh` | For SIM calls: the stock HAL ignores Android's choice and always pairs Bluetooth output with the Bluetooth mic. A 62-byte patch makes it follow the property `vendor.audiohal.bt_phone_mic`. |
-| `service.sh` + `apply.sh` | Apply the choices after boot, then sleep in `inotifyd` until the app saves a new one. |
+| `Router.java` | Runs only while the phone mic is selected. For call apps it asks Android for the phone mic, and moves call recording from the audio DSP to the CPU, because the DSP echo canceller outputs silence for this combination. For SIM calls it runs `call_mirror`. |
+| `patch_hal` in `common.sh`, `native/hal_hook.S` | In a Bluetooth SIM call the modem exchanges sound with the earbuds directly and ignores the phone's mics. The patch makes the HAL use the phone mic with the headphone output instead, which is not connected to anything. It follows the property `vendor.audiohal.bt_phone_mic`. |
+| `native/call_mirror.c` | Copies the call sound from the modem to the earbuds, about 30 ms behind. |
+| `service.sh` + `apply.sh` | Apply the last choices after boot, also before the first unlock, then sleep in `inotifyd` until the app saves a new one. |
 
 The HAL is patched on the phone during installation and only if its SHA-256 is known; with
 another HAL, SIM calls keep the earbud mic and the rest still works. It is bind-mounted
 after boot has completed. If it does not stay up, the stock HAL is restored.
 
+**For developers:** during a SIM call, never read `/proc/asound/card0/pcm24*/sub0/status`.
+A bug in the MT6885 kernel driver (`mtk_afe_pcm_pointer`) then freezes and restarts the
+phone. `hw_params` is safe.
+
 ## Test status
 
-Measured on `ares`, Android 16, with realme Buds Air7 (wideband) and a VoIP test app:
+Measured on `ares`, Android 16, with realme Buds Air7 (wideband). SIM calls were simulated
+by opening the SIM call audio path without dialing:
 
 | Check | Result |
 | --- | --- |
 | Gain field, room noise on the phone mic | 0 / 8 / 15 set: -72 / -65 / -57 dBFS |
-| Bluetooth VoIP profile loads the chosen gain | yes, without restarting audio |
-| Phone mic with Bluetooth output, 16 and 48 kHz VoIP | works |
-| Patched HAL function, all outputs, property 0 and 1 | only Bluetooth changes |
-| Real SIM call | **not tested yet** |
+| Louder voice from the earbud mic at higher gain | not measured: the earbuds mute sounds that are not their wearer's voice |
+| Call apps: phone mic with Bluetooth output, 16 and 48 kHz | works in a VoIP test app |
+| SIM: sound the modem sends, Bluetooth with the stock HAL | earbud mic |
+| SIM: the same with the patch and the phone mic | phone mic, live |
+| SIM: 1 kHz tone from the modem to the earbuds' driver | clean, no gaps in 4 s |
+| Real SIM call and WhatsApp call with the phone mic | **not tested yet** |
 
 ## Build
 
