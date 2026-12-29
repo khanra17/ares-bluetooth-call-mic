@@ -92,16 +92,18 @@ def build_apk(destination: Path) -> Path:
         work = Path(temporary)
         for name in ("classes", "dex"):
             (work / name).mkdir()
-        run(jdk_tool("javac"), "-nowarn", "-Xlint:-options,-deprecation", "--release", "8",
-            "-cp", android, "-d", work / "classes", *sorted((APP / "src").rglob("*.java")))
-        run(jdk_tool("java"), "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8", "--release",
-            "--min-api", MIN_SDK, "--lib", android,
-            "--output", work / "dex", *sorted((work / "classes").rglob("*.class")))
         run(tools / f"aapt2{exe}", "compile", "--dir", APP / "res", "-o", work / "res.zip")
         run(tools / f"aapt2{exe}", "link", "-o", work / "unsigned.apk", "-I", android,
             "--manifest", APP / "AndroidManifest.xml", "--min-sdk-version", MIN_SDK,
             "--target-sdk-version", TARGET_SDK, "--version-code", props["versionCode"],
-            "--version-name", props["version"], work / "res.zip")
+            "--version-name", props["version"],
+            "--java", work / "gen", work / "res.zip")
+        run(jdk_tool("javac"), "-nowarn", "-Xlint:-options,-deprecation", "--release", "8",
+            "-cp", android, "-d", work / "classes", *sorted((APP / "src").rglob("*.java")),
+            *(work / "gen").rglob("*.java"))
+        run(jdk_tool("java"), "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8", "--release",
+            "--min-api", MIN_SDK, "--lib", android,
+            "--output", work / "dex", *sorted((work / "classes").rglob("*.class")))
         with zipfile.ZipFile(work / "unsigned.apk", "a", zipfile.ZIP_DEFLATED) as bundle:
             bundle.writestr(zipfile.ZipInfo("classes.dex", (2000, 1, 1, 0, 0, 0)),
                             (work / "dex/classes.dex").read_bytes(), zipfile.ZIP_DEFLATED)

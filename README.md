@@ -9,7 +9,8 @@ Bluetooth calls.
   earpiece and loudspeaker calls are not changed.
 - **Phone mic with earbud sound**: hold the phone to your mouth while the call plays in
   the earbuds.
-- **Quick Settings tile** *BT call mic*: tap to switch between earbud and phone mic.
+- **Quick Settings tile** *BT call mic*: tap to switch between earbud and phone mic, also
+  during a call. A lit phone icon means the phone mic, a dim headset icon the earbud mic.
 
 Both settings are in the *BT Call Mic* app, stay until you change them, and cover SIM
 calls and call apps such as WhatsApp and Telegram. After installing, everything is stock:
@@ -19,8 +20,8 @@ earbud mic, 0 dB.
 
 - Keep **Bluetooth** selected in the call screen, also for the phone mic. Selecting *Phone*
   there moves the call sound to the phone.
-- A change applies from the next call. For a running SIM call, select *Phone* and then
-  *Bluetooth* in the call screen after changing the mic.
+- The mic can be changed during a call, which takes a second or two and briefly interrupts the sound. The
+  gain applies from the next call.
 - Gain also raises background noise, and loud speech can distort at high settings. Raise
   it in small steps.
 - The phone mic in SIM calls needs wideband (mSBC) earbuds, which nearly all TWS earbuds
@@ -40,7 +41,7 @@ modified.
 | Part | Purpose |
 | --- | --- |
 | `gain.awk` | Sets the uplink digital gain of the Bluetooth profiles in MediaTek's `VoIPv2` (call apps) and `Speech` (SIM) parameters. The copies go to `/data/vendor/audiohal/audio_param`, which the audio HAL reloads by itself. |
-| `Router.java` | Runs only while the phone mic is selected. For call apps it asks Android for the phone mic, and moves call recording from the audio DSP to the CPU, because the DSP echo canceller outputs silence for this combination. For SIM calls it runs `call_mirror`. |
+| `Router.java` | Runs only while the phone mic is selected. For call apps it asks Android for the phone mic, and moves call recording from the audio DSP to the CPU, because the DSP echo canceller outputs silence for this combination. For SIM calls it runs `call_mirror`, and makes a running call select its mic again after a change. |
 | `patch_hal` in `common.sh`, `native/hal_hook.S` | In a Bluetooth SIM call the modem exchanges sound with the earbuds directly and ignores the phone's mics. The patch makes the HAL use the phone mic with the headphone output instead, which is not connected to anything. It follows the property `vendor.audiohal.bt_phone_mic`. |
 | `native/call_mirror.c` | Copies the call sound from the modem to the earbuds, about 30 ms behind. |
 | `service.sh` + `apply.sh` | Apply the last choices after boot, also before the first unlock, then sleep in `inotifyd` until the app saves a new one. |
@@ -67,6 +68,7 @@ a SIM call audio path opened without dialing:
 | SIM: the same with the patch and the phone mic | phone mic, live |
 | SIM: 1 kHz tone from the modem to the earbuds' driver | clean, no gaps in 4 s |
 | Real SIM calls (2) and WhatsApp call (1) with the phone mic | work |
+| Tile during a simulated SIM or VoIP call, both directions, also with quick taps | the mic follows in 1-2 s |
 
 ## Build
 

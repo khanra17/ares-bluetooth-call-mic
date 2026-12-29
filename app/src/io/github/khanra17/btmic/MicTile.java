@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.khanra17.btmic;
 
+import android.graphics.drawable.Icon;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 import android.util.Log;
@@ -32,6 +33,9 @@ public final class MicTile extends TileService {
             return;
         }
         tile.setState(config.phoneMic() ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
+        // Some ROMs show tiles without text.
+        tile.setIcon(Icon.createWithResource(this,
+                config.phoneMic() ? R.drawable.ic_phone : R.drawable.ic_earbuds));
         tile.setSubtitle(config.phoneMic() ? "Phone" : "Earbuds");
         tile.updateTile();
     }

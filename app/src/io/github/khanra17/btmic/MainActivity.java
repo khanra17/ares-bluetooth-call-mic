@@ -65,8 +65,8 @@ public final class MainActivity extends Activity {
     private void micChoice(Config config) {
         text("Mic for Bluetooth calls", 18, 1f).setPadding(0, dp(18), 0, 0);
         text("The call plays in the earbuds with both. Keep Bluetooth selected in the call "
-                + "screen; selecting Phone there moves the sound to the phone. To change the mic "
-                + "during a SIM call, select Phone and then Bluetooth there afterwards.", 14, 0.7f);
+                + "screen; selecting Phone there moves the sound to the phone. You can change this "
+                + "during a call.", 14, 0.7f);
         RadioGroup group = new RadioGroup(this);
         group.addView(option(EARBUDS, "Earbuds"));
         group.addView(option(PHONE, "Phone (bottom mic)"));

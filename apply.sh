@@ -10,7 +10,8 @@ if [ "$(readlink /proc/self/ns/mnt)" != "$(readlink /proc/1/ns/mnt)" ]; then
 fi
 . "$MODDIR/common.sh"
 ROUTER=btmic-router
-SIM_CALL=/proc/asound/card0/pcm24c/sub0/hw_params  # "closed" without a call
+# "closed" unless a SIM call uses a mic of the phone.
+SIM_CALL=/proc/asound/card0/pcm24c/sub0/hw_params
 
 # A filled status file is our own write; an empty one is the app asking for it.
 [ "$3" = status ] && [ -s "$APP_DATA/status" ] && exit 0
@@ -114,25 +115,29 @@ esac
 mic=$(choice mic earbuds)
 problem=
 
-set_params VoIPv2 "$gain" && set_params Speech "$gain" ||
-    problem="The gain could not be applied."
-enable_hal || problem="${problem:+$problem }SIM calls always use the earbud mic with this audio HAL."
+enable_hal || problem="SIM calls always use the earbud mic with this audio HAL."
 
+sim_call() { grep -q '^rate:' "$SIM_CALL"; }
+
+# inotifyd waits for this script, so quick changes are applied one by one.
 if [ "$mic" = phone ]; then
+    previous=$(/system/bin/getprop "$PHONE_MIC_PROP")
     /system/bin/setprop "$PHONE_MIC_PROP" 1
     pgrep -xf "$ROUTER" >/dev/null || (exec_router "$ROUTER" run) &
+    [ "$previous" = 1 ] || (exec_router btmic-reroute reroute)
 else
     /system/bin/setprop "$PHONE_MIC_PROP" 0
     if pgrep -xf "$ROUTER" >/dev/null; then
-        (
-            # A running SIM call still needs the router for its sound until it
-            # changes its device or ends.
-            while grep -q '^rate:' "$SIM_CALL"; do sleep 1; done
-            [ "$(/system/bin/getprop "$PHONE_MIC_PROP")" = 0 ] || exit
-            pkill -xf "$ROUTER"
-            exec_router btmic-reset reset
-        ) &
+        # The router provides the sound of a SIM call that uses the phone mic,
+        # so it must not stop before the call has switched.
+        until (exec_router btmic-reroute reroute) || ! sim_call; do sleep 1; done
+        pkill -xf "$ROUTER"
+        (exec_router btmic-reset reset)
     fi
 fi
+
+# After the mic, which should change quickly during a call.
+set_params VoIPv2 "$gain" && set_params Speech "$gain" ||
+    problem="${problem:+$problem }The gain could not be applied."
 
 show_status "Module active, using the $mic mic.${problem:+ $problem}"
