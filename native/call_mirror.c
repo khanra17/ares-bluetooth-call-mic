@@ -9,6 +9,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
+#include <poll.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -24,6 +26,7 @@
 #include <sound/asound.h>
 
 #define SPEECH "/proc/asound/card0/pcm24c/sub0/"  // Hostless_Speech
+#define MIXER "/dev/snd/controlC0"
 #define MODEM_SOUND "/dev/snd/pcmC0D18c"          // Capture_Mono_1
 #define EARBUDS "/dev/snd/pcmC0D59p"              // BTCVSD
 #define MODEM_ROUTE "UL_MONO_1_CH1 PCM_2_CAP_CH1"
@@ -58,11 +61,17 @@ static void nap(int ms) {
     nanosleep(&time, NULL);
 }
 
+static int64_t now_ms(void) {
+    struct timespec time;
+    clock_gettime(CLOCK_MONOTONIC, &time);
+    return time.tv_sec * 1000LL + time.tv_nsec / 1000000;
+}
+
 // --- ALSA ---
 
 static void set_control(const char *name, long value) {
     struct snd_ctl_elem_value element = {0};
-    int fd = open("/dev/snd/controlC0", O_RDWR | O_CLOEXEC);
+    int fd = open(MIXER, O_RDWR | O_CLOEXEC);
     element.id.iface = SNDRV_CTL_ELEM_IFACE_MIXER;
     strncpy((char *)element.id.name, name, sizeof element.id.name - 1);
     element.value.integer.value[0] = value;
@@ -155,6 +164,42 @@ static unsigned speech_rate(void) {
     return rate;
 }
 
+// The HAL sets mixer controls when a call starts or stops using a phone output,
+// and the mixer reports that. It may do so shortly before the output changes,
+// hence the checks for a while afterwards.
+#define SETTLE_MS 2000
+#define FALLBACK_MS 1000  // in case an event is missed
+
+struct watch {
+    int mixer;
+    unsigned rate;
+    int64_t settled, checked;
+};
+
+static void open_watch(struct watch *watch) {
+    int on = 1;
+    watch->mixer = open(MIXER, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (watch->mixer < 0 || ioctl(watch->mixer, SNDRV_CTL_IOCTL_SUBSCRIBE_EVENTS, &on) < 0)
+        note(ANDROID_LOG_WARN, "no mixer events: %s", strerror(errno));
+}
+
+// Waits up to TIMEOUT ms for mixer events, then returns the current speech rate.
+static unsigned watch_rate(struct watch *watch, int timeout) {
+    struct pollfd mixer = {.fd = watch->mixer, .events = POLLIN};
+    struct snd_ctl_event events[16];
+    bool changed = poll(&mixer, 1, timeout) > 0;
+    int64_t now = now_ms();
+    if (changed) {
+        while (read(watch->mixer, events, sizeof events) > 0) {}
+        watch->settled = now + SETTLE_MS;
+    }
+    if (now < watch->settled || now >= watch->checked + FALLBACK_MS) {
+        watch->rate = speech_rate();
+        watch->checked = now;
+    }
+    return watch->rate;
+}
+
 // --- Encoding ---
 
 static unsigned (*encoder_size)(void);
@@ -235,14 +280,16 @@ static bool copy_frame(struct stream *stream) {
     return true;
 }
 
-static void mirror(unsigned rate) {
+static void mirror(struct watch *watch, unsigned rate) {
     struct stream stream = {.step = rate / RATE, .input = -1, .output = -1};
     if (rate % RATE || stream.step < 1 || stream.step > 3) {
         note(ANDROID_LOG_ERROR, "call sound has an unexpected rate of %u", rate);
         return;
     }
     make_filter(stream.filter, stream.step);
-    stream.encoder = encoder_init(calloc(1, encoder_size() + 1024));
+    void *memory = calloc(1, encoder_size() + 1024);
+    if (!memory) return;
+    stream.encoder = encoder_init(memory);
     set_control(MODEM_ROUTE, 1);
     set_control("BTCVSD Band", 1);
     // Period sizes that the Bluetooth driver requires, as used by the HAL.
@@ -254,13 +301,13 @@ static void mirror(unsigned rate) {
     } else {
         note(ANDROID_LOG_INFO, "mirroring call sound (%u Hz)", rate);
         // The HAL needs the earbuds' output as soon as the call ends.
-        while (!stopped && copy_frame(&stream))
-            if (speech_rate() != rate) break;
+        while (!stopped && copy_frame(&stream) && watch_rate(watch, 0) == rate) {}
         note(ANDROID_LOG_INFO, "stopped after %u frames", stream.number);
     }
     if (stream.output >= 0) close(stream.output);
     if (stream.input >= 0) close(stream.input);
     set_control(MODEM_ROUTE, 0);
+    free(memory);
 }
 
 int main(void) {
@@ -268,11 +315,18 @@ int main(void) {
     sigaction(SIGTERM, &action, NULL);
     sigaction(SIGINT, &action, NULL);
     prctl(PR_SET_PDEATHSIG, SIGTERM);  // also when the router is killed
+    if (getppid() == 1) return 0;  // it ended before the line above
     if (!load_encoder()) return 1;
+    // Like other audio threads: a delay of a few ms would be audible.
+    sched_setscheduler(0, SCHED_FIFO, &(struct sched_param){.sched_priority = 1});
+    struct watch watch = {0};
+    open_watch(&watch);
     while (!stopped) {
-        unsigned rate = speech_rate();
-        if (rate) mirror(rate);
-        nap(100);
+        unsigned rate = watch_rate(&watch, now_ms() < watch.settled ? 20 : FALLBACK_MS);
+        if (rate) {
+            mirror(&watch, rate);
+            nap(100);  // before another try, if it failed
+        }
     }
     return 0;
 }

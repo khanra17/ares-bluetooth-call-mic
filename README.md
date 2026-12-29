@@ -1,14 +1,14 @@
 # ares Bluetooth Call Mic
 
-A KernelSU module for the POCO / Redmi `ares` (MT6893) that controls the microphone of
-Bluetooth calls.
+A KernelSU module for the POCO F3 GT / Redmi K40 Gaming (`ares`) that lets you choose the
+microphone for Bluetooth calls, and makes the earbud mic louder.
 
 ## What it does
 
+- **Phone mic with earbud sound**: the call plays in the earbuds while the other side
+  hears you through the phone's bottom mic.
 - **Earbud mic gain**, 0 to +15 dB, for Bluetooth calls only. The phone mic and wired,
   earpiece and loudspeaker calls are not changed.
-- **Phone mic with earbud sound**: hold the phone to your mouth while the call plays in
-  the earbuds.
 - **Quick Settings tile** *BT call mic*: tap to switch between earbud and phone mic, also
   during a call. A lit phone icon means the phone mic, a dim headset icon the earbud mic.
 
@@ -20,8 +20,8 @@ earbud mic, 0 dB.
 
 - Keep **Bluetooth** selected in the call screen, also for the phone mic. Selecting *Phone*
   there moves the call sound to the phone.
-- The mic can be changed during a call, which takes a second or two and briefly interrupts the sound. The
-  gain applies from the next call.
+- The mic can be changed during a call, which takes a second or two and briefly
+  interrupts the sound. The gain applies from the next call.
 - Gain also raises background noise, and loud speech can distort at high settings. Raise
   it in small steps.
 - The phone mic in SIM calls needs wideband (mSBC) earbuds, which nearly all TWS earbuds
@@ -30,11 +30,17 @@ earbud mic, 0 dB.
 
 ## Install
 
-1. Flash the ZIP in KernelSU Manager and reboot. Audio restarts once shortly after boot.
-2. Open *BT Call Mic*. Add the tile from the Quick Settings editor if you want it.
+1. Download the ZIP from [Releases](https://github.com/khanra17/ares-bluetooth-call-mic/releases).
+2. Flash it in KernelSU Manager (not in recovery) and reboot. Audio restarts once shortly
+   after boot.
+3. Open *BT Call Mic*. Add the *BT call mic* tile from the Quick Settings editor if you
+   want it.
+
+Only for `ares` / `aresin`, tested with Android 16 (`BP2A.250805.005`) and KernelSU 4.2.0. The installer
+checks the vendor audio files.
 
 **Uninstall:** remove the module in KernelSU Manager and reboot. Vendor files are never
-modified.
+modified. If audio fails, use KernelSU safe mode.
 
 ## How it works
 
@@ -45,6 +51,16 @@ modified.
 | `patch_hal` in `common.sh`, `native/hal_hook.S` | In a Bluetooth SIM call the modem exchanges sound with the earbuds directly and ignores the phone's mics. The patch makes the HAL use the phone mic with the headphone output instead, which is not connected to anything. It follows the property `vendor.audiohal.bt_phone_mic`. |
 | `native/call_mirror.c` | Copies the call sound from the modem to the earbuds, about 30 ms behind. |
 | `service.sh` + `apply.sh` | Apply the last choices after boot, also before the first unlock, then sleep in `inotifyd` until the app saves a new one. |
+
+Every part sleeps until something happens:
+
+| Part | Runs | Waits for | If it dies |
+| --- | --- | --- | --- |
+| `inotifyd` | always (about 2.5 MB with its shell) | the app saving a choice | `service.sh` starts it again |
+| `Router.java` | while the phone mic is selected | Android's device, mode and service callbacks | `apply.sh` starts it again, also after Android's audio services restarted |
+| `call_mirror` | during a SIM call with the phone mic | call sound and mixer events, with a check every second in case one is missed | `Router.java` starts it again; it never outlives the router |
+
+The app needs no permissions, and nothing stores or sends audio.
 
 The HAL is patched on the phone during installation and only if its SHA-256 is known; with
 another HAL, SIM calls keep the earbud mic and the rest still works. It is bind-mounted
@@ -72,5 +88,17 @@ a SIM call audio path opened without dialing:
 
 ## Build
 
-`python tools/build.py` needs a JDK and the Android SDK with NDK. Run the tests with
-`python -m unittest discover -s tests`.
+```sh
+python -m unittest discover -s tests -v
+python tools/build.py
+```
+
+Needs a JDK and the Android SDK (platform, build-tools and NDK); no Gradle. The APK is
+signed with the Android debug key unless `BTMIC_KEYSTORE` and `BTMIC_KEYSTORE_PASSWORD`
+are set. Tests additionally need POSIX `sh` and `awk`.
+
+## License
+
+[Apache-2.0](LICENSE). The repository and the ZIP contain no vendor files: the patched
+audio HAL and the changed audio parameters are made from the phone's own files during
+installation and stay on the phone.

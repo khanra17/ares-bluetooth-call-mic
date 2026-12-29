@@ -3,12 +3,13 @@ package io.github.khanra17.btmic;
 
 import android.app.Activity;
 import android.content.ComponentName;
+import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.os.Bundle;
+import android.os.FileObserver;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.service.quicksettings.TileService;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
@@ -18,7 +19,6 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -26,90 +26,147 @@ import java.nio.file.Files;
 public final class MainActivity extends Activity {
     private static final int EARBUDS = 1;
     private static final int PHONE = 2;
+    private static final int ANSWER_MS = 5000;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private AudioManager audio;
+    private FileObserver files;
     private LinearLayout page;
+    private RadioGroup mic;
+    private TextView gainTitle;
+    private SeekBar gain;
     private TextView status;
-    private long statusDeadline;
+    private boolean unanswered;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        audio = getSystemService(AudioManager.class);
         page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(dp(20), dp(8), dp(20), dp(20));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(page);
         setContentView(scroll);
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        page.removeAllViews();
-        Config config = new Config(getDataDir());
-        micChoice(config);
-        gainSlider(config);
+        micChoice();
+        gainSlider();
         status = text("", 14, 0.7f);
         status.setPadding(0, dp(24), 0, 0);
-        askForStatus();
-        refreshStatus.run();
+        // The module writes the status, and the tile can change the mic meanwhile.
+        files = new FileObserver(Config.directory(this), FileObserver.CLOSE_WRITE) {
+            @Override
+            public void onEvent(int event, String name) {
+                handler.post(MainActivity.this::refresh);
+            }
+        };
     }
 
     @Override
-    protected void onPause() {
-        handler.removeCallbacks(refreshStatus);
-        super.onPause();
+    protected void onStart() {
+        super.onStart();
+        unanswered = false;
+        files.startWatching();
+        audio.registerAudioDeviceCallback(devices, handler);
+        askForStatus();
+        handler.postDelayed(noAnswer, ANSWER_MS);
+        refresh();
     }
 
-    private void micChoice(Config config) {
+    @Override
+    protected void onStop() {
+        files.stopWatching();
+        audio.unregisterAudioDeviceCallback(devices);
+        handler.removeCallbacksAndMessages(null);
+        super.onStop();
+    }
+
+    private final AudioDeviceCallback devices = new AudioDeviceCallback() {
+        @Override
+        public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+            refresh();
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
+            refresh();
+        }
+    };
+
+    private final Runnable noAnswer = () -> {
+        unanswered = true;
+        refresh();
+    };
+
+    private void refresh() {
+        Config config = new Config(this);
+        mic.check(config.phoneMic() ? PHONE : EARBUDS);
+        if (!gain.isPressed()) {
+            gain.setProgress(config.gain());
+            gainTitle.setText(gainTitle(config.gain()));
+        }
+        String answer = "";
+        try {
+            answer = new String(Files.readAllBytes(Config.statusFile(this).toPath()),
+                    StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            // The same as no answer.
+        }
+        if (!answer.isEmpty()) {
+            status.setText(answer + "\n" + earbuds());
+        } else if (unanswered) {
+            status.setText("The module does not answer, so nothing here has any effect. "
+                    + "Flash it in KernelSU and reboot.");
+        }
+    }
+
+    private void micChoice() {
         text("Mic for Bluetooth calls", 18, 1f).setPadding(0, dp(18), 0, 0);
         text("The call plays in the earbuds with both. Keep Bluetooth selected in the call "
                 + "screen; selecting Phone there moves the sound to the phone. You can change this "
                 + "during a call.", 14, 0.7f);
-        RadioGroup group = new RadioGroup(this);
-        group.addView(option(EARBUDS, "Earbuds"));
-        group.addView(option(PHONE, "Phone (bottom mic)"));
-        group.check(config.phoneMic() ? PHONE : EARBUDS);
-        group.setOnCheckedChangeListener((view, id) -> {
-            config.setPhoneMic(id == PHONE);
-            save(config);
-            TileService.requestListeningState(this, new ComponentName(this, MicTile.class));
+        mic = new RadioGroup(this);
+        mic.addView(option(EARBUDS, "Earbuds"));
+        mic.addView(option(PHONE, "Phone (bottom mic)"));
+        mic.setOnCheckedChangeListener((view, id) -> {
+            Config config = new Config(this);
+            if (config.phoneMic() != (id == PHONE)) {
+                config.setPhoneMic(id == PHONE);
+                save(config);
+                TileService.requestListeningState(this, new ComponentName(this, MicTile.class));
+            }
         });
-        page.addView(group);
+        page.addView(mic);
     }
 
     private RadioButton option(int id, String label) {
         RadioButton button = new RadioButton(this);
         button.setId(id);
+        button.setSaveEnabled(false);  // the saved file decides
         button.setText(label);
         button.setTextSize(16);
         button.setMinHeight(dp(48));
         return button;
     }
 
-    private void gainSlider(Config config) {
-        TextView title = text(gainTitle(config.gain()), 18, 1f);
-        title.setPadding(0, dp(24), 0, 0);
+    private void gainSlider() {
+        gainTitle = text("", 18, 1f);
+        gainTitle.setPadding(0, dp(24), 0, 0);
         text("Makes the earbud mic louder for the other person. The phone mic keeps its normal "
-                + "level. Applies from the next call.",
-                14, 0.7f);
-        SeekBar slider = new SeekBar(this);
-        slider.setMax(Config.MAX_GAIN);
-        slider.setProgress(config.gain());
-        slider.setMinimumHeight(dp(48));
-        slider.setPadding(dp(16), dp(16), dp(16), dp(16));
-        slider.setContentDescription("Earbud mic gain");
-        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                + "level. Applies from the next call.", 14, 0.7f);
+        gain = new SeekBar(this);
+        gain.setMax(Config.MAX_GAIN);
+        gain.setMinimumHeight(dp(48));
+        gain.setPadding(dp(16), dp(16), dp(16), dp(16));
+        gain.setContentDescription("Earbud mic gain");
+        gain.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             private boolean dragging;
 
             @Override
-            public void onProgressChanged(SeekBar bar, int gain, boolean fromUser) {
-                title.setText(gainTitle(gain));
-                config.setGain(gain);
+            public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
+                gainTitle.setText(gainTitle(value));
                 // Keyboard and accessibility changes come without a drag.
                 if (fromUser && !dragging) {
-                    save(config);
+                    saveGain(value);
                 }
             }
 
@@ -121,10 +178,18 @@ public final class MainActivity extends Activity {
             @Override
             public void onStopTrackingTouch(SeekBar bar) {
                 dragging = false;
-                save(config);
+                saveGain(bar.getProgress());
             }
         });
-        page.addView(slider);
+        page.addView(gain);
+    }
+
+    private void saveGain(int value) {
+        Config config = new Config(this);
+        if (config.gain() != value) {
+            config.setGain(value);
+            save(config);
+        }
     }
 
     private static String gainTitle(int gain) {
@@ -142,36 +207,14 @@ public final class MainActivity extends Activity {
     /** The module fills the empty file, so an old message cannot pass as current. */
     private void askForStatus() {
         try {
-            Files.write(Config.statusFile(getDataDir()).toPath(), new byte[0]);
+            Files.write(Config.statusFile(this).toPath(), new byte[0]);
         } catch (IOException e) {
             // The page then says that the module does not answer.
         }
-        statusDeadline = SystemClock.elapsedRealtime() + 3000;
     }
 
-    private final Runnable refreshStatus = new Runnable() {
-        @Override
-        public void run() {
-            File file = Config.statusFile(getDataDir());
-            String text = "";
-            try {
-                text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
-            } catch (IOException e) {
-                // Shown as a missing module below.
-            }
-            if (!text.isEmpty()) {
-                status.setText(text + "\n" + earbuds());
-            } else if (SystemClock.elapsedRealtime() > statusDeadline) {
-                status.setText("The module does not answer, so nothing here has any effect. "
-                        + "Flash it in KernelSU and reboot.");
-            }
-            handler.postDelayed(this, 1000);
-        }
-    };
-
     private String earbuds() {
-        for (AudioDeviceInfo device : getSystemService(AudioManager.class)
-                .getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+        for (AudioDeviceInfo device : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
             if (device.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
                 return device.getProductName() + " connected.";
             }

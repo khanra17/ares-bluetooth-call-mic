@@ -33,10 +33,6 @@ for file in service.sh apply.sh uninstall.sh mixer_ctl call_mirror; do
 done
 [ ! -f "$MODPATH/hal.so" ] || set_perm "$MODPATH/hal.so" 0 0 0644 u:object_r:vendor_file:s0
 
-# Keeps the current choices during an update; see apply.sh.
-cp "$APP_DATA/config" "$MODPATH/config" 2>/dev/null ||
-    cp "/data/adb/modules/${MODPATH##*/}/config" "$MODPATH/config" 2>/dev/null
-
 ui_print "- Installing the BT Call Mic app"
 pm install -r "$MODPATH/btmic.apk" >/dev/null 2>&1 ||
     ui_print "! App install failed; it will be retried after reboot"

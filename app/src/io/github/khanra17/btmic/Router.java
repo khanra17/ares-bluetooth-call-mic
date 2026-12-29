@@ -8,6 +8,7 @@ import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.MediaRecorder.AudioSource;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.util.Log;
 
@@ -19,8 +20,9 @@ import java.util.List;
 
 /**
  * Gives calls the phone's mic while their sound plays in Bluetooth earbuds. Run
- * as root by apply.sh, only while the phone mic is selected. It sleeps until
- * Android reports a change and never records audio. For internet calls it
+ * as root by apply.sh, only while the phone mic is selected, and started again
+ * whenever it ends. It sleeps until Android reports a change and never records
+ * audio. For internet calls it
  * chooses the mic. For SIM calls the patched HAL does that, and this runs
  * call_mirror, which brings their sound to the earbuds.
  */
@@ -36,6 +38,9 @@ public final class Router {
     /** AudioSystem.DEVICE_ROLE_PREFERRED. */
     private static final int ROLE_PREFERRED = 1;
 
+    private static final int MIRROR_RESTART_MS = 1000;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private final AudioManager audio;
     private final String moduleDir;
     private Process mirror;
@@ -44,6 +49,9 @@ public final class Router {
 
     /** Arguments: run|reroute|reset, folder of the module. */
     public static void main(String[] args) throws Exception {
+        // Everything here is lost when one of these restarts, so start over then.
+        endWithService("media.audio_policy");
+        endWithService("audio");
         Looper.prepareMainLooper();
         Class<?> thread = Class.forName("android.app.ActivityThread");
         Context context = (Context) thread.getMethod("getSystemContext")
@@ -67,13 +75,22 @@ public final class Router {
         Looper.loop();
     }
 
+    /** Waits until the service runs, and ends this process when the service does. */
+    private static void endWithService(String name) throws Exception {
+        IBinder service = (IBinder) Class.forName("android.os.ServiceManager")
+                .getMethod("waitForService", String.class).invoke(null, name);
+        service.linkToDeath(() -> {
+            Log.w(TAG, name + " ended; starting over");
+            System.exit(1);
+        }, 0);
+    }
+
     private Router(Context context, String moduleDir) throws ReflectiveOperationException {
         audio = AudioManager.class.getConstructor(Context.class).newInstance(context);
         this.moduleDir = moduleDir;
     }
 
     private void start() {
-        Handler handler = new Handler(Looper.getMainLooper());
         audio.registerAudioDeviceCallback(new AudioDeviceCallback() {
             @Override
             public void onAudioDevicesAdded(AudioDeviceInfo[] devices) {
@@ -149,17 +166,41 @@ public final class Router {
     }
 
     private void mirrorSimCall(boolean wanted) {
-        if (wanted == (mirror != null && mirror.isAlive())) {
+        if (wanted == (mirror != null)) {
             return;
         }
         if (!wanted) {
             mirror.destroy();
+            mirror = null;
             return;
         }
         try {
-            mirror = new ProcessBuilder(moduleDir + "/call_mirror").start();
+            Process started = new ProcessBuilder(moduleDir + "/call_mirror").start();
+            mirror = started;
+            new Thread(() -> {
+                waitFor(started);
+                handler.postDelayed(() -> mirrorEnded(started), MIRROR_RESTART_MS);
+            }).start();
         } catch (IOException e) {
             Log.e(TAG, "could not start call_mirror", e);
+        }
+    }
+
+    private void mirrorEnded(Process ended) {
+        if (mirror == ended) {
+            Log.w(TAG, "call_mirror ended with code " + ended.exitValue());
+            mirror = null;
+            update();
+        }
+    }
+
+    private static int waitFor(Process process) {
+        while (true) {
+            try {
+                return process.waitFor();
+            } catch (InterruptedException e) {
+                // Nothing interrupts this program; keep waiting.
+            }
         }
     }
 
@@ -177,13 +218,13 @@ public final class Router {
             return;
         }
         try {
-            int result = new ProcessBuilder(moduleDir + "/mixer_ctl", DSP_CAPTURE, enabled ? "1" : "0")
-                    .start().waitFor();
+            int result = waitFor(new ProcessBuilder(
+                    moduleDir + "/mixer_ctl", DSP_CAPTURE, enabled ? "1" : "0").start());
             if (result != 0) {
                 throw new IOException("exit code " + result);
             }
             dspCapture = enabled;
-        } catch (IOException | InterruptedException e) {
+        } catch (IOException e) {
             Log.e(TAG, "could not set " + DSP_CAPTURE, e);
         }
     }

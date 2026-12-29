@@ -1,21 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.khanra17.btmic;
 
+import android.content.Context;
+
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.Properties;
 
-/** The saved choices. Writing this file makes the module run apply.sh. */
+/**
+ * The saved choices. Writing this file makes the module run apply.sh. It is in
+ * device-protected storage, so that the module can read it before the first unlock.
+ */
 final class Config {
     static final int MAX_GAIN = 15;
+    private static final String NAME = "config";
 
     private final File file;
     private final Properties values = new Properties();
 
-    Config(File dataDir) {
-        file = new File(dataDir, "config");
+    Config(Context context) {
+        file = new File(directory(context), NAME);
         try (FileInputStream in = new FileInputStream(file)) {
             values.load(in);
         } catch (IOException missing) {
@@ -51,7 +57,12 @@ final class Config {
         }
     }
 
-    static File statusFile(File dataDir) {
-        return new File(dataDir, "status");
+    static File directory(Context context) {
+        return context.createDeviceProtectedStorageContext().getDataDir();
+    }
+
+    /** Filled by the module after it applied the choices. */
+    static File statusFile(Context context) {
+        return new File(directory(context), "status");
     }
 }

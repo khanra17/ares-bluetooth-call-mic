@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Build the BT Call Mic APK, mixer_ctl and the KernelSU ZIP.
+"""Build the BT Call Mic APK, the native tools and the KernelSU ZIP.
 
 Needs a JDK and the Android SDK (platform, build-tools and NDK); no Gradle.
 Set ANDROID_HOME and JAVA_HOME if they are not in a standard location. The APK is
@@ -133,7 +133,7 @@ def build_native(destination: Path) -> list[Path]:
 def build(destination: Path, apk: Path, native: list[Path]) -> Path:
     props = properties()
     destination.mkdir(parents=True, exist_ok=True)
-    archive = destination / f"ares-bt-mic-control-{props['version']}.zip"
+    archive = destination / f"ares-bluetooth-call-mic-{props['version']}.zip"
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED,
                          compresslevel=9) as bundle:
         for name in PAYLOAD:

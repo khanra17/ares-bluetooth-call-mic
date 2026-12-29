@@ -12,19 +12,19 @@ import java.io.IOException;
 public final class MicTile extends TileService {
     @Override
     public void onStartListening() {
-        show(new Config(getDataDir()));
+        show(new Config(this));
     }
 
     @Override
     public void onClick() {
-        Config config = new Config(getDataDir());
+        Config config = new Config(this);
         config.setPhoneMic(!config.phoneMic());
         try {
             config.save();
         } catch (IOException e) {
             Log.e("btmic", "Could not save", e);
         }
-        show(new Config(getDataDir()));
+        show(new Config(this));
     }
 
     private void show(Config config) {

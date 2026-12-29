@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Shared helpers; sourced during installation, at boot and by apply.sh.
 APP_ID=io.github.khanra17.btmic
-APP_DATA=/data/user/0/$APP_ID
+# Device-protected storage, which is readable before the first unlock.
+APP_DATA=/data/user_de/0/$APP_ID
+KSU_BIN=/data/adb/ksu/bin
 HAL=/vendor/lib/hw/audio.primary.mt6893.so
 HAL_SERVICE=vendor.audio-hal
 STOCK_HAL_SHA256=09d98780f2456f61c44eaea32d9823a6cc4c12f673388d4f80a8ff26ab7b2f4c
@@ -12,6 +14,15 @@ PHONE_MIC_PROP=vendor.audiohal.bt_phone_mic
 # The HAL prefers files in CUSTOM_PARAMS and reloads one when it is written.
 STOCK_PARAMS=/vendor/etc/audio_param
 CUSTOM_PARAMS=/data/vendor/audiohal/audio_param
+# The gain that apply.sh has set since the last boot.
+APPLIED_GAIN=${MODDIR:-$MODPATH}/gain.applied
+
+wait_for_boot() {
+    until [ "$(/system/bin/getprop sys.boot_completed)" = 1 ]; do
+        # Sleeps until the property is set or changes from 0.
+        "$KSU_BIN/resetprop" -w sys.boot_completed 0 || sleep 5
+    done
+}
 
 file_hash() {
     hash_output=$(sha256sum "$1") || return 1
