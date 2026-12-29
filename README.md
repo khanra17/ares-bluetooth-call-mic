@@ -55,8 +55,8 @@ phone. `hw_params` is safe.
 
 ## Test status
 
-Measured on `ares`, Android 16, with realme Buds Air7 (wideband). SIM calls were simulated
-by opening the SIM call audio path without dialing:
+Measured on `ares`, Android 16, with realme Buds Air7 (wideband). Lines marked *SIM* used
+a SIM call audio path opened without dialing:
 
 | Check | Result |
 | --- | --- |
@@ -66,7 +66,7 @@ by opening the SIM call audio path without dialing:
 | SIM: sound the modem sends, Bluetooth with the stock HAL | earbud mic |
 | SIM: the same with the patch and the phone mic | phone mic, live |
 | SIM: 1 kHz tone from the modem to the earbuds' driver | clean, no gaps in 4 s |
-| Real SIM call and WhatsApp call with the phone mic | **not tested yet** |
+| Real SIM calls (2) and WhatsApp call (1) with the phone mic | work |
 
 ## Build
 

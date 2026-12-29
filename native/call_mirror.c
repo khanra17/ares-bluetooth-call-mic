@@ -123,9 +123,23 @@ static int open_pcm(const char *path, unsigned channels, unsigned rate, unsigned
     return fd;
 }
 
-static bool transfer(int fd, unsigned long request, void *data, unsigned frames) {
-    struct snd_xferi part = {.buf = data, .frames = frames};
-    return ioctl(fd, request, &part) == 0 && part.result == (snd_pcm_sframes_t)frames;
+// Moves all frames. The kernel may stop early, for example after a signal, and a
+// stream that stopped can be started again without closing it.
+static bool transfer(int fd, unsigned long request, void *data, unsigned channels,
+                     unsigned frames) {
+    int failures = 0;
+    for (unsigned done = 0; done < frames;) {
+        struct snd_xferi part = {.buf = (int16_t *)data + done * channels,
+                                 .frames = frames - done};
+        if (ioctl(fd, request, &part) == 0 && part.result > 0) {
+            done += part.result;
+        } else if (stopped || ++failures > 3) {
+            return false;
+        } else if (errno != EINTR && errno != EAGAIN) {
+            ioctl(fd, SNDRV_PCM_IOCTL_PREPARE);
+        }
+    }
+    return true;
 }
 
 // The sample rate of the modem's sound, or 0 while no call uses a phone output.
@@ -194,7 +208,7 @@ static bool copy_frame(struct stream *stream) {
     snd_pcm_sframes_t queued = 0;
 
     memmove(stream->history, stream->history + fresh, TAPS * sizeof *stream->history);
-    if (!transfer(stream->input, SNDRV_PCM_IOCTL_READI_FRAMES, stream->history + TAPS, fresh)) {
+    if (!transfer(stream->input, SNDRV_PCM_IOCTL_READI_FRAMES, stream->history + TAPS, 1, fresh)) {
         note(ANDROID_LOG_ERROR, "reading call sound: %s", strerror(errno));
         return false;
     }
@@ -214,7 +228,7 @@ static bool copy_frame(struct stream *stream) {
         return true;
     encode(stream->encoder, sound, &samples, packet + 2, &bytes);
     stream->number++;
-    if (!transfer(stream->output, SNDRV_PCM_IOCTL_WRITEI_FRAMES, packet, PACKET / 4)) {
+    if (!transfer(stream->output, SNDRV_PCM_IOCTL_WRITEI_FRAMES, packet, 2, PACKET / 4)) {
         note(ANDROID_LOG_ERROR, "playing in the earbuds: %s", strerror(errno));
         return false;
     }
