@@ -3,7 +3,6 @@ package io.github.khanra17.btmic;
 
 import android.content.Context;
 import android.media.AudioAttributes;
-import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.MediaRecorder.AudioSource;
@@ -24,17 +23,12 @@ import java.util.List;
  * whenever it ends. It sleeps until Android reports a change and never records
  * audio. For internet calls it
  * chooses the mic. For SIM calls the patched HAL does that, and this runs
- * call_mirror, which brings their sound to the earbuds.
+ * call_mirror, which brings their sound to the earbuds. The noise reduction is
+ * the phone's own; the patched HAL selects it.
  */
 public final class Router {
     private static final String TAG = "btmic";
     private static final int SOURCE = AudioSource.VOICE_COMMUNICATION;
-    /**
-     * Whether calls are recorded through the audio DSP. Its echo canceller
-     * outputs silence for the phone mic with Bluetooth output; the CPU path works.
-     */
-    private static final String DSP_CAPTURE = "dsp_captureul1_default_en";
-
     /** AudioSystem.DEVICE_ROLE_PREFERRED. */
     private static final int ROLE_PREFERRED = 1;
 
@@ -44,7 +38,6 @@ public final class Router {
     private final AudioManager audio;
     private final String moduleDir;
     private Process mirror;
-    private Boolean dspCapture;
     private Boolean preferred;
 
     /** Arguments: run|reroute|reset, folder of the module. */
@@ -59,7 +52,6 @@ public final class Router {
         Router router = new Router(context, args[1]);
         if (args[0].equals("reset")) {
             router.preferPhoneMic(false);
-            router.setDspCapture(true);
             System.exit(0);
         }
         if (args[0].equals("reroute")) {
@@ -91,26 +83,12 @@ public final class Router {
     }
 
     private void start() {
-        audio.registerAudioDeviceCallback(new AudioDeviceCallback() {
-            @Override
-            public void onAudioDevicesAdded(AudioDeviceInfo[] devices) {
-                update();
-            }
-
-            @Override
-            public void onAudioDevicesRemoved(AudioDeviceInfo[] devices) {
-                update();
-            }
-        }, handler);
         audio.addOnCommunicationDeviceChangedListener(handler::post, device -> update());
         audio.addOnModeChangedListener(handler::post, mode -> update());
         update();
     }
 
     private void update() {
-        // Switched when earbuds connect, not when a call starts: a recording
-        // that is already open would stay on the DSP.
-        setDspCapture(!earbudsConnected());
         // Calls on a wired headset, the earpiece or the speaker keep their mic.
         preferPhoneMic(earbudsInUse());
         mirrorSimCall(earbudsInUse() && audio.getMode() == AudioManager.MODE_IN_CALL);
@@ -201,31 +179,6 @@ public final class Router {
             } catch (InterruptedException e) {
                 // Nothing interrupts this program; keep waiting.
             }
-        }
-    }
-
-    private boolean earbudsConnected() {
-        for (AudioDeviceInfo device : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
-            if (device.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private void setDspCapture(boolean enabled) {
-        if (dspCapture != null && dspCapture == enabled) {
-            return;
-        }
-        try {
-            int result = waitFor(new ProcessBuilder(
-                    moduleDir + "/mixer_ctl", DSP_CAPTURE, enabled ? "1" : "0").start());
-            if (result != 0) {
-                throw new IOException("exit code " + result);
-            }
-            dspCapture = enabled;
-        } catch (IOException e) {
-            Log.e(TAG, "could not set " + DSP_CAPTURE, e);
         }
     }
 

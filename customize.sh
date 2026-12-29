@@ -23,12 +23,12 @@ case "$(file_hash "$MODPATH/hal.so")" in
         ;;
     *)
         rm "$MODPATH/hal.so"
-        ui_print "! Unknown audio HAL: SIM calls will keep using the earbud mic"
+        ui_print "! Unknown audio HAL: the phone mic will not be available"
         ;;
 esac
 
 set_perm_recursive "$MODPATH" 0 0 0755 0644
-for file in service.sh apply.sh uninstall.sh mixer_ctl call_mirror; do
+for file in service.sh apply.sh uninstall.sh call_mirror; do
     set_perm "$MODPATH/$file" 0 0 0755
 done
 [ ! -f "$MODPATH/hal.so" ] || set_perm "$MODPATH/hal.so" 0 0 0644 u:object_r:vendor_file:s0

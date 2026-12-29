@@ -125,7 +125,7 @@ keep_router() {
 sim_call() { grep -q '^rate:' "$SIM_CALL"; }
 
 problem=
-enable_hal || problem="SIM calls always use the earbud mic with this audio HAL."
+enable_hal || problem="The phone mic is not available with this audio HAL."
 
 choices=$(saved_choices)
 gain=$(choice gain 0)
@@ -134,6 +134,7 @@ case "$gain" in
     *) gain=0 ;;
 esac
 mic=$(choice mic earbuds)
+[ -z "$problem" ] || mic=earbuds
 previous=$(/system/bin/getprop "$PHONE_MIC_PROP")
 
 # inotifyd waits for this script, so quick changes are applied one by one.

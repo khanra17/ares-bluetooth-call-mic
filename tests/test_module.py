@@ -104,13 +104,13 @@ class PackageTests(unittest.TestCase):
         spec.loader.exec_module(builder)
         with tempfile.TemporaryDirectory() as temporary:
             work = Path(temporary)
-            for name in ("app.apk", "mixer_ctl", "call_mirror"):
+            for name in ("app.apk", "call_mirror"):
                 (work / name).write_bytes(b"test")
             archive = builder.build(work, work / "app.apk",
-                                    [work / "mixer_ctl", work / "call_mirror"])
+                                    work / "call_mirror")
             with zipfile.ZipFile(archive) as bundle:
                 self.assertEqual(set(bundle.namelist()),
-                                 {*builder.PAYLOAD, builder.APK, "mixer_ctl", "call_mirror"})
+                                 {*builder.PAYLOAD, builder.APK, "call_mirror"})
                 for info in bundle.infolist():
                     executable = bool(stat.S_IMODE(info.external_attr >> 16) & 0o111)
                     self.assertEqual(executable, info.filename in builder.EXECUTABLES)

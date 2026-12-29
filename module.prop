@@ -1,6 +1,6 @@
 id=ares_bt_mic_control
 name=ares Bluetooth Call Mic
-version=v1.3.0
-versionCode=5
+version=v1.4.0
+versionCode=6
 author=khanra17
 description=POCO F3 GT / Redmi K40 Gaming (ares): uses the phone's mic for Bluetooth calls while the sound plays in the earbuds, or makes the earbud mic louder.

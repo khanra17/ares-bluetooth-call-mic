@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Build the BT Call Mic APK, the native tools and the KernelSU ZIP.
+"""Build the BT Call Mic APK, call_mirror and the KernelSU ZIP.
 
 Needs a JDK and the Android SDK (platform, build-tools and NDK); no Gradle.
 Set ANDROID_HOME and JAVA_HOME if they are not in a standard location. The APK is
@@ -28,8 +28,7 @@ PAYLOAD = (
     "module.prop", "customize.sh", "common.sh", "gain.awk", "service.sh",
     "apply.sh", "uninstall.sh", "skip_mount", "LICENSE", "README.md",
 )
-EXECUTABLES = {"customize.sh", "service.sh", "apply.sh", "uninstall.sh", "mixer_ctl",
-               "call_mirror"}
+EXECUTABLES = {"customize.sh", "service.sh", "apply.sh", "uninstall.sh", "call_mirror"}
 
 
 def properties() -> dict[str, str]:
@@ -116,21 +115,19 @@ def build_apk(destination: Path) -> Path:
     return apk
 
 
-def build_native(destination: Path) -> list[Path]:
+def build_native(destination: Path) -> Path:
     prebuilt = newest(sdk_root() / "ndk") / "toolchains/llvm/prebuilt"
     clang = next(prebuilt.glob("*/bin/clang.exe" if os.name == "nt" else "*/bin/clang"))
     destination.mkdir(parents=True, exist_ok=True)
-    tools = []
-    # call_mirror loads a vendor library that exists only for 32-bit ARM.
-    for name, target in (("mixer_ctl", "aarch64-linux-android"),
-                         ("call_mirror", "armv7a-linux-androideabi")):
-        tools.append(destination / name)
-        run(clang, f"--target={target}{MIN_SDK}", "-O3", "-ffast-math", "-s", "-Wall", "-Wextra", "-Werror",
-            "-o", tools[-1], ROOT / f"native/{name}.c", "-lm", "-llog", "-ldl")
-    return tools
+    tool = destination / "call_mirror"
+    # It loads a vendor library that exists only for 32-bit ARM.
+    run(clang, f"--target=armv7a-linux-androideabi{MIN_SDK}", "-O3", "-ffast-math", "-s",
+        "-Wall", "-Wextra", "-Werror", "-o", tool, ROOT / "native/call_mirror.c",
+        "-lm", "-llog", "-ldl")
+    return tool
 
 
-def build(destination: Path, apk: Path, native: list[Path]) -> Path:
+def build(destination: Path, apk: Path, mirror: Path) -> Path:
     props = properties()
     destination.mkdir(parents=True, exist_ok=True)
     archive = destination / f"ares-bluetooth-call-mic-{props['version']}.zip"
@@ -140,8 +137,7 @@ def build(destination: Path, apk: Path, native: list[Path]) -> Path:
             data = (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
             add(bundle, name, data)
         add(bundle, APK, apk.read_bytes())
-        for tool in native:
-            add(bundle, tool.name, tool.read_bytes())
+        add(bundle, mirror.name, mirror.read_bytes())
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     archive.with_suffix(".zip.sha256").write_text(
         f"{digest}  {archive.name}\n", encoding="ascii", newline="\n"
